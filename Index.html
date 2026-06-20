@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ponto</title>
+<style>
+body{margin:0;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;color:#111827;padding:14px}
+h1{text-align:center;font-size:38px;margin:24px 0 4px}
+.sub{text-align:center;color:#6b7280;margin-bottom:16px}
+.card{background:white;border-radius:18px;padding:16px;margin:12px 0;box-shadow:0 4px 18px #0001}
+label{display:block;color:#6b7280;font-size:13px;margin-bottom:6px}
+input,select{width:100%;font-size:17px;padding:12px;border:1px solid #e5e7eb;border-radius:12px;box-sizing:border-box}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.big{width:100%;border:0;border-radius:999px;background:#b91c1c;color:white;font-size:24px;font-weight:800;padding:23px;margin:14px 0}
+.big.out{background:#374151}
+.small{border:1px solid #e5e7eb;background:white;border-radius:12px;padding:11px;font-size:15px}
+.summary{display:grid;grid-template-columns:1fr auto;gap:9px;font-size:17px}
+.summary b{font-size:20px}
+.days{display:flex;flex-direction:column;gap:8px}
+.day{border:1px solid #e5e7eb;border-radius:14px;padding:10px;background:white;display:grid;grid-template-columns:80px 1fr auto;gap:8px;align-items:center}
+.day small{display:block;color:#6b7280}
+.pos{color:#047857}.neg{color:#b91c1c}
+dialog{border:0;border-radius:18px;width:min(94vw,460px);padding:0}
+dialog::backdrop{background:#0006}
+.modal{padding:16px}
+.actions{display:flex;gap:8px;margin-top:14px}
+.actions button{flex:1}
+.primary{background:#b91c1c;color:white;border:0}
+</style>
+</head>
+<body>
+<h1>Ponto</h1>
+<div class="sub">Relógio de ponto simples</div>
+<div class="card">
+  <div class="summary">
+    <span>Hoje</span><b id="todayTotal">0.00 h</b>
+    <span>Clock In</span><span id="inText">—</span>
+    <span>Clock Out</span><span id="outText">—</span>
+  </div>
+  <button id="clockBtn" class="big">CLOCK IN</button>
+  <button id="editToday" class="small">Editar hoje</button>
+</div>
+<div class="card">
+  <div class="row">
+    <div>
+      <label>Início do pay period</label>
+      <input type="date" id="periodStart">
+    </div>
+    <div>
+      <label>Horas normais</label>
+      <input type="number" step="0.25" id="regularHours" value="70">
+    </div>
+  </div>
+</div>
+<div class="card">
+  <h2>Resumo</h2>
+  <div class="summary">
+    <span>Worked Hours</span><b id="worked">0.00</b>
+    <span>Absence Hours</span><b id="absence">0.00</b>
+    <span>Total Hours</span><b id="total">0.00</b>
+    <span>Over / Under</span><b id="diff">0.00</b>
+  </div>
+</div>
+<div class="card">
+  <h2>14 dias</h2>
+  <div id="days" class="days"></div>
+</div>
+<dialog id="dlg">
+  <div class="modal">
+    <h2 id="editTitle">Editar dia</h2>
+    <input type="hidden" id="editDate">
+    <div class="row">
+      <div><label>Clock In</label><input type="time" id="editIn"></div>
+      <div><label>Clock Out</label><input type="time" id="editOut"></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <div>
+        <label>Almoço</label>
+        <select id="editLunch">
+          <option value="0.5">30 min</option>
+          <option value="1">1 hora</option>
+        </select>
+      </div>
+      <div>
+        <label>Absence Hours</label>
+        <input type="number" step="0.25" id="editAbsence">
+      </div>
+    </div>
+    <div class="actions">
+      <button class="small" id="cancel">Cancelar</button>
+      <button class="small" id="clear">Limpar</button>
+      <button class="small primary" id="save">Guardar</button>
+    </div>
+  </div>
+</dialog>
+<script>
+const KEY="ponto-v1";
+const $=id=>document.getElementById(id);
+let state=JSON.parse(localStorage.getItem(KEY)||"{}");
+if(!state.entries)state.entries={};
+if(!state.periodStart)state.periodStart=iso(new Date());
+if(!state.regularHours)state.regularHours=70;
+function save(){localStorage.setItem(KEY,JSON.stringify(state))}
+function iso(d){return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10)}
+function today(){return iso(new Date())}
+function now(){return new Date().toTimeString().slice(0,5)}
+function addDays(s,n){let d=new Date(s+"T00:00");d.setDate(d.getDate()+n);return iso(d)}
+function label(s){return new Date(s+"T00:00").toLocaleDateString("pt-PT",{weekday:"short",day:"2-digit",month:"2-digit"})}
+function f(n){return (Math.round((Number(n)||0)*100)/100).toFixed(2)}
+function mins(t){if(!t)return null;let a=t.split(":").map(Number);return a[0]*60+a[1]}
+function entry(d){if(!state.entries[d])state.entries[d]={clockIn:"",clockOut:"",lunch:.5,absence:0};return state.entries[d]}
+function worked(e){let i=mins(e.clockIn),o=mins(e.clockOut);if(i===null||o===null||o<=i)return 0;return Math.max(0,(o-i)/60-(Number(e.lunch)||0))}
+function dayTotal(e){return worked(e)+(Number(e.absence)||0)}
+function render(){
+ $("periodStart").value=state.periodStart;
+ $("regularHours").value=state.regularHours;
+ let e=entry(today());
+ $("inText").textContent=e.clockIn||"—";
+ $("outText").textContent=e.clockOut||"—";
+ $("todayTotal").textContent=f(dayTotal(e))+" h";
+ $("clockBtn").textContent=e.clockIn&&!e.clockOut?"CLOCK OUT":"CLOCK IN";
+ $("clockBtn").className=e.clockIn&&!e.clockOut?"big out":"big";
+ let w=0,a=0;
+ $("days").innerHTML="";
+ for(let i=0;i<14;i++){
+   let d=addDays(state.periodStart,i),en=entry(d),wh=worked(en);
+   w+=wh;a+=Number(en.absence)||0;
+   let div=document.createElement("button");
+   div.className="day";
+   div.innerHTML=`<div><b>${label(d)}</b><small>${d}</small></div>
+   <div><small>${en.clockIn||"—"} → ${en.clockOut||"—"} · almoço ${Number(en.lunch)===1?"1h":"30m"}</small></div>
+   <b>${f(dayTotal(en))}h</b>`;
+   div.onclick=()=>openEdit(d);
+   $("days").appendChild(div);
+ }
+ let total=w+a,diff=total-(Number(state.regularHours)||0);
+ $("worked").textContent=f(w);
+ $("absence").textContent=f(a);
+ $("total").textContent=f(total);
+ $("diff").textContent=(diff>0?"+":"")+f(diff);
+ $("diff").className=diff>0?"pos":diff<0?"neg":"";
+ save();
+}
+$("clockBtn").onclick=()=>{
+ let e=entry(today());
+ if(!e.clockIn||e.clockOut){e.clockIn=now();e.clockOut=""}
+ else e.clockOut=now();
+ render();
+};
+$("editToday").onclick=()=>openEdit(today());
+$("periodStart").onchange=e=>{state.periodStart=e.target.value||today();render()};
+$("regularHours").oninput=e=>{state.regularHours=Number(e.target.value)||0;render()};
+function openEdit(d){
+ let e=entry(d);
+ $("editDate").value=d;
+ $("editTitle").textContent="Editar "+label(d);
+ $("editIn").value=e.clockIn||"";
+ $("editOut").value=e.clockOut||"";
+ $("editLunch").value=String(e.lunch||.5);
+ $("editAbsence").value=e.absence||0;
+ $("dlg").showModal();
+}
+$("cancel").onclick=()=>$("dlg").close();
+$("save").onclick=()=>{
+ let d=$("editDate").value;
+ state.entries[d]={clockIn:$("editIn").value,clockOut:$("editOut").value,lunch:Number($("editLunch").value),absence:Number($("editAbsence").value)||0};
+ $("dlg").close();render();
+};
+$("clear").onclick=()=>{
+ delete state.entries[$("editDate").value];
+ $("dlg").close();render();
+};
+render();
+</script>
+</body>
+</html>
